@@ -333,6 +333,36 @@ def _fetch_wrappers(
     return set(found) - rejected
 
 
+def _python_keyword_path(args: list[list[str]]) -> str | None:
+    """Return a single unambiguous literal ``path=`` value for a Python decorator.
+
+    Returns ``None`` when no ``path=`` keyword is present, and ``""`` when the
+    path is dynamic, non-literal, unpacked, duplicated, or combined with a
+    positional argument.
+    """
+    has_positional = False
+    has_unpack = False
+    path_value: str | None = None
+    for arg in args:
+        if not arg:
+            continue
+        if arg[:2] == ["*", "*"] or arg[:1] == ["*"]:
+            has_unpack = True
+            continue
+        if len(arg) >= 2 and arg[0].isidentifier() and arg[1] == "=":
+            if arg[0] == "path":
+                if path_value is not None:
+                    return ""
+                path_value = _literal(arg[2:])
+        else:
+            has_positional = True
+    if path_value is None:
+        return None
+    if has_positional or has_unpack:
+        return ""
+    return path_value
+
+
 def _http(
     name: str,
     receiver: str,
@@ -340,10 +370,18 @@ def _http(
     args: list[list[str]],
     body: list[str],
     prefix: str | None,
+    *,
+    python: bool = False,
 ) -> tuple[str, str, str] | None:
     method = name.upper()
     owner = receiver.lower()
     url = _literal(args[0])
+    if python and decorated and (name == "route" or method in _VERBS):
+        keyword_path = _python_keyword_path(args)
+        if keyword_path is not None:
+            if not keyword_path:
+                return None
+            url = keyword_path
     role = "client"
     if name == "fetch":
         if len(args) == 1:
@@ -667,7 +705,9 @@ def extract_relations(path: str, text: str) -> list[dict]:
             details = _event(name, receiver, args, body)
         else:
             prefix = class_prefix if i < class_end else prefixes.get(receiver, "")
-            details = _http(name, receiver, decorated, args, body, prefix)
+            details = _http(
+                name, receiver, decorated, args, body, prefix, python=ext == ".py"
+            )
         if not details:
             continue
         role, key, scope = details

@@ -595,6 +595,87 @@ def test_preserve_explicit_namespaces_and_scope(path, text, expected):
     assert [r["key"] for r in extract_relations(path, text)] == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            """router = APIRouter(prefix='/v1')
+@router.post(path='/shop')
+def handler(): pass
+""",
+            ["POST /v1/shop"],
+        ),
+        (
+            """router = APIRouter(prefix='/v1')
+@router.post(response_model=Shop, path='/shop')
+def handler(): pass
+""",
+            ["POST /v1/shop"],
+        ),
+        (
+            """@app.get(path='/items')
+def handler(): pass
+""",
+            ["GET /items"],
+        ),
+        (
+            """@blueprint.route(path='/x', methods=['POST'])
+def save(): pass
+""",
+            ["POST /x"],
+        ),
+        (
+            """@router.post(path='/shop', dependencies=[Depends(auth, path='/other')])
+def handler(): pass
+""",
+            ["POST /shop"],
+        ),
+        (
+            """@router.post('/shop', dependencies=[Depends(auth, path='/other')])
+def handler(): pass
+""",
+            ["POST /shop"],
+        ),
+        (
+            """router = APIRouter(prefix=service_prefix)
+@router.post(path='/shop')
+def handler(): pass
+""",
+            [],
+        ),
+        ("@router.post(path=route_path)\ndef handler(): pass\n", []),
+        ("@router.post(path=f'/shop/{item_id}')\ndef handler(): pass\n", []),
+        ("@router.post(path='/a' + suffix)\ndef handler(): pass\n", []),
+        ("@router.post(path='/a' '/b')\ndef handler(): pass\n", []),
+        ("@router.post(path=['/shop'])\ndef handler(): pass\n", []),
+        ("@router.post(path={'/shop'})\ndef handler(): pass\n", []),
+        ("@router.post(path='')\ndef handler(): pass\n", []),
+        ("@router.post('/a', path='/b')\ndef handler(): pass\n", []),
+        ("@router.post(dynamic_path, path='/b')\ndef handler(): pass\n", []),
+        ("@router.post(path='/a', path='/b')\ndef handler(): pass\n", []),
+        ("@router.post(path='/shop', **extra)\ndef handler(): pass\n", []),
+        ("@router.post(*extra, path='/shop')\ndef handler(): pass\n", []),
+    ],
+)
+def test_python_route_decorator_keyword_path(text, expected):
+    assert [r["key"] for r in extract_relations("api.py", text)] == expected
+
+
+def test_python_route_decorator_keyword_path_preserves_handler_owner():
+    [row] = extract_relations(
+        "api.py",
+        "router = APIRouter(prefix='/v1')\n@router.post(path='/shop')\ndef create_shop(): pass\n",
+    )
+    assert row["role"] == "server"
+    assert row["key"] == "POST /v1/shop"
+    assert row["symbol"] == "create_shop"
+    assert row["owner"] == 3
+
+
+def test_non_python_decorator_keyword_path_unchanged():
+    assert extract_relations("routes.ts", "@get(path='/shop')\nfunction handler() {}") == []
+
+
 def test_literal_contract_selecting_both_endpoints_still_reports_consumers():
     records = [
         *_rows("web", "web.ts", "axios.get('/items')"),
